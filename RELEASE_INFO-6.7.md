@@ -588,6 +588,22 @@ In the tabbed layout of 6.8, the mixin writes the search term into the route, wh
 ## Storefront
 
 ### Videos render their caption tracks
+### Extension scripts are combined into one file
+
+When a theme is compiled, the JavaScript entry files of the extensions are combined into one file, such as `js/combined_scripts/scripts-1.js` in the theme folder.
+The Storefront then loads this file instead of one small file per extension, so fewer requests are made.
+The Storefront script `js/storefront/storefront.js` stays a separate file.
+
+Existing extension builds keep working, and they do not need to be rebuilt.
+Only entry files wrapped completely in a function, like the Webpack builds of extensions, are combined.
+Other entry files stay separate files at their position, so all scripts still run in the same order.
+An error in one extension script does not stop the scripts of the following extensions.
+
+The separate files are still copied into the theme folder.
+They are loaded for requests through the Webpack hot proxy, and until the theme is compiled again after extensions changed.
+If a tool, like a cookie consent tool, blocks or allows single extension scripts by their URL, adjust its rules to the combined file.
+
+### Storefront sliders respect reduced motion
 
 Videos with linked caption files render one `<track kind="captions">` per caption, in the CMS video element and wherever `utilities/video.html.twig` is used.
 Videos without player controls render no tracks, because shoppers could not switch the captions off there.

@@ -106,6 +106,7 @@ class ThemeRuntimeConfigService
      *     scopes?: array<string, array<string, string>>,
      *     styles?: list<string>
      * }|null $importMap
+     * @param list<string>|null $scriptFiles the script files of the compiled theme, resolved from the configurations if not given
      */
     public function refreshRuntimeConfig(
         string $themeId,
@@ -114,18 +115,20 @@ class ThemeRuntimeConfigService
         bool $failOnFileResolveError = false,
         ?StorefrontPluginConfigurationCollection $configCollection = null,
         ?array $importMap = null,
+        ?array $scriptFiles = null,
     ): ThemeRuntimeConfig {
         if ($configCollection === null) {
             $configCollection = $this->pluginRegistry->getConfigurations();
         }
 
-        $scriptFiles = null;
-        try {
-            // will throw an exception if theme was not built yet
-            $scriptFiles = $this->themeFileResolver->resolveScriptFiles($themeConfig, $configCollection, false)->getPublicPaths('js');
-        } catch (ThemeCompileException|AppException $e) {
-            if ($failOnFileResolveError) {
-                throw $e;
+        if ($scriptFiles === null) {
+            try {
+                // will throw an exception if theme was not built yet
+                $scriptFiles = $this->resolveSeparateScriptFiles($themeConfig, $configCollection);
+            } catch (ThemeCompileException|AppException $e) {
+                if ($failOnFileResolveError) {
+                    throw $e;
+                }
             }
         }
 
@@ -181,6 +184,32 @@ class ThemeRuntimeConfigService
         }
     }
 
+    /**
+     * Returns the script files of the theme with a separate file for every extension, even if the compiled theme combines them.
+     *
+     * @return list<string>|null
+     */
+    public function getSeparateScriptFiles(string $themeId): ?array
+    {
+        $technicalName = $this->storage->getThemeTechnicalName($themeId);
+        if ($technicalName === null) {
+            return null;
+        }
+
+        $configCollection = $this->pluginRegistry->getConfigurations();
+        $themeConfig = $configCollection->getByTechnicalName($technicalName);
+
+        if ($themeConfig === null) {
+            return null;
+        }
+
+        try {
+            return $this->resolveSeparateScriptFiles($themeConfig, $configCollection);
+        } catch (ThemeCompileException|AppException) {
+            return null;
+        }
+    }
+
     public function resetCaches(): void
     {
         $this->runtimeConfigCacheById = [];
@@ -232,6 +261,16 @@ class ThemeRuntimeConfigService
         if ($technicalName !== null) {
             $this->runtimeConfigCacheByName[$technicalName] = $config;
         }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function resolveSeparateScriptFiles(
+        StorefrontPluginConfiguration $themeConfig,
+        StorefrontPluginConfigurationCollection $configCollection
+    ): array {
+        return $this->themeFileResolver->resolveScriptFiles($themeConfig, $configCollection, false)->getPublicPaths('js');
     }
 
     /**

@@ -16,6 +16,7 @@ use Shopware\Storefront\Theme\ConfigLoader\AbstractConfigLoader;
 use Shopware\Storefront\Theme\Event\ThemeAssignedEvent;
 use Shopware\Storefront\Theme\Exception\ThemeException;
 use Shopware\Storefront\Theme\StorefrontPluginRegistry;
+use Shopware\Storefront\Theme\ThemeCompiler;
 use Shopware\Storefront\Theme\ThemeCompilerInterface;
 use Shopware\Storefront\Theme\ThemeRuntimeConfigService;
 use Shopware\Storefront\Theme\ThemeService;
@@ -58,21 +59,28 @@ final readonly class CompileThemeHandler
         // On failure the exception propagates for Messenger to retry/dead-letter; the user is
         // notified once by CompileThemeFailedSubscriber, not per attempt.
         $themeConfig = $this->configLoader->load($message->getThemeId(), $message->getContext());
+        $configurationCollection = $this->extensionRegistry->getConfigurations();
         $this->themeCompiler->compileTheme(
             $message->getSalesChannelId(),
             $message->getThemeId(),
             $themeConfig,
-            $this->extensionRegistry->getConfigurations(),
+            $configurationCollection,
             $message->isWithAssets(),
             $message->getContext()
         );
+
+        $scriptFiles = null;
+        if ($this->themeCompiler instanceof ThemeCompiler) {
+            $scriptFiles = $this->themeCompiler->resolveCombinedScriptFiles($themeConfig, $configurationCollection);
+        }
 
         $this->runtimeConfigService->refreshRuntimeConfig(
             $message->getThemeId(),
             $themeConfig,
             $message->getContext(),
             false,
-            $this->extensionRegistry->getConfigurations(),
+            $configurationCollection,
+            scriptFiles: $scriptFiles,
         );
 
         if ($message->isAssign()) {

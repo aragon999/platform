@@ -546,6 +546,68 @@ class ThemeRuntimeConfigServiceTest extends TestCase
         $this->service->refreshRuntimeConfig($themeId, $themeConfig, $context, $filesRequired, $configCollection);
     }
 
+    public function testRefreshRuntimeConfigStoresGivenScriptFilesWithoutResolvingThem(): void
+    {
+        $themeId = '1234567890abcdef1234567890abcdef';
+        $themeConfig = new StorefrontPluginConfiguration('test-theme');
+        $scriptFiles = ['js/storefront/storefront.js', 'js/combined_scripts/scripts-1.js'];
+
+        $this->mergedConfigBuilder->method('getPlainThemeConfigurations')->willReturn([$themeId => []]);
+
+        $themeFileResolver = $this->createMock(ThemeFileResolver::class);
+        $themeFileResolver->expects($this->never())->method('resolveScriptFiles');
+
+        $result = $this->createService(themeFileResolver: $themeFileResolver)->refreshRuntimeConfig(
+            $themeId,
+            $themeConfig,
+            Context::createDefaultContext(),
+            true,
+            new StorefrontPluginConfigurationCollection([$themeConfig]),
+            scriptFiles: $scriptFiles,
+        );
+
+        static::assertSame($scriptFiles, $result->scriptFiles);
+    }
+
+    public function testGetSeparateScriptFilesResolvesTheScriptFilesOfTheTheme(): void
+    {
+        $themeId = '1234567890abcdef1234567890abcdef';
+        $technicalName = 'test-theme';
+
+        $this->storage->method('getThemeTechnicalName')->willReturn($technicalName);
+        $this->pluginRegistry->method('getConfigurations')->willReturn(
+            new StorefrontPluginConfigurationCollection([new StorefrontPluginConfiguration($technicalName)])
+        );
+        $this->themeFileResolver->method('resolveScriptFiles')->willReturn(new FileCollection([
+            new File('storefront/storefront.js', [], 'storefront'),
+            new File('foo/foo.js', [], 'foo'),
+        ]));
+
+        static::assertSame(['js/storefront/storefront.js', 'js/foo/foo.js'], $this->service->getSeparateScriptFiles($themeId));
+    }
+
+    public function testGetSeparateScriptFilesReturnsNullForUnknownThemes(): void
+    {
+        $this->storage->method('getThemeTechnicalName')->willReturn('unknown-theme');
+        $this->pluginRegistry->method('getConfigurations')->willReturn(new StorefrontPluginConfigurationCollection());
+
+        static::assertNull($this->service->getSeparateScriptFiles('1234567890abcdef1234567890abcdef'));
+    }
+
+    public function testGetSeparateScriptFilesReturnsNullForUnbuiltThemes(): void
+    {
+        $technicalName = 'test-theme';
+
+        $this->storage->method('getThemeTechnicalName')->willReturn($technicalName);
+        $this->pluginRegistry->method('getConfigurations')->willReturn(
+            new StorefrontPluginConfigurationCollection([new StorefrontPluginConfiguration($technicalName)])
+        );
+        $this->themeFileResolver->method('resolveScriptFiles')
+            ->willThrowException(ThemeException::themeCompileException($technicalName, 'Failed to resolve js files'));
+
+        static::assertNull($this->service->getSeparateScriptFiles('1234567890abcdef1234567890abcdef'));
+    }
+
     public function testResetCaches(): void
     {
         $themeId = '1234567890abcdef1234567890abcdef';

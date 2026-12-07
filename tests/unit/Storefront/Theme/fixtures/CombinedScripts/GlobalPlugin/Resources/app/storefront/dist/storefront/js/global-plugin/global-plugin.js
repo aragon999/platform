@@ -1,0 +1,1 @@
+var globalPlugin = 3;

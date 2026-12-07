@@ -10,6 +10,7 @@ use Psr\Log\LoggerInterface;
 use Shopware\Core\Framework\Log\Package;
 use Shopware\Core\PlatformRequest;
 use Shopware\Core\SalesChannelRequest;
+use Shopware\Core\Test\Annotation\DisabledFeatures;
 use Shopware\Core\Test\Generator;
 use Shopware\Storefront\Theme\ThemeRuntimeConfig;
 use Shopware\Storefront\Theme\ThemeRuntimeConfigService;
@@ -104,6 +105,56 @@ class ThemeScriptsTest extends TestCase
         $themeScripts = $this->createThemeScripts($themeRuntimeConfigService);
 
         static::assertSame(['js/foo/foo.js', 'js/foo/bar.js'], $themeScripts->getThemeScripts());
+    }
+
+    /**
+     * @deprecated tag:v6.8.0 - Remove together with the Webpack hot proxy
+     */
+    #[DisabledFeatures(['v6.8.0.0'])]
+    public function testWebpackHotProxyRequestLoadsSeparateScripts(): void
+    {
+        $this->pushStorefrontRequest(hotReloadMode: true);
+
+        $themeRuntimeConfigService = $this->createMock(ThemeRuntimeConfigService::class);
+        $themeRuntimeConfigService->method('getResolvedRuntimeConfig')->willReturn($this->createCombinedScriptsRuntimeConfig());
+        $themeRuntimeConfigService->expects($this->once())
+            ->method('getSeparateScriptFiles')
+            ->with('Storefront')
+            ->willReturn(['js/storefront/storefront.js', 'js/foo/foo.js', 'js/bar/bar.js']);
+
+        static::assertSame(
+            ['js/storefront/storefront.js', 'js/foo/foo.js', 'js/bar/bar.js'],
+            $this->createThemeScripts($themeRuntimeConfigService)->getThemeScripts()
+        );
+    }
+
+    #[DisabledFeatures(['v6.8.0.0'])]
+    public function testRegularRequestLoadsCombinedScripts(): void
+    {
+        $this->pushStorefrontRequest(hotReloadMode: false);
+
+        $themeRuntimeConfigService = $this->createMock(ThemeRuntimeConfigService::class);
+        $themeRuntimeConfigService->method('getResolvedRuntimeConfig')->willReturn($this->createCombinedScriptsRuntimeConfig());
+        $themeRuntimeConfigService->expects($this->never())->method('getSeparateScriptFiles');
+
+        static::assertSame(
+            ['js/storefront/storefront.js', 'js/combined_scripts/scripts-1.js'],
+            $this->createThemeScripts($themeRuntimeConfigService)->getThemeScripts()
+        );
+    }
+
+    public function testHotReloadHeaderIsIgnoredWithoutWebpackHotProxy(): void
+    {
+        $this->pushStorefrontRequest(hotReloadMode: true);
+
+        $themeRuntimeConfigService = $this->createMock(ThemeRuntimeConfigService::class);
+        $themeRuntimeConfigService->method('getResolvedRuntimeConfig')->willReturn($this->createCombinedScriptsRuntimeConfig());
+        $themeRuntimeConfigService->expects($this->never())->method('getSeparateScriptFiles');
+
+        static::assertSame(
+            ['js/storefront/storefront.js', 'js/combined_scripts/scripts-1.js'],
+            $this->createThemeScripts($themeRuntimeConfigService)->getThemeScripts()
+        );
     }
 
     public function testGetImportMapReturnsNullWhenNoRequest(): void
@@ -281,6 +332,31 @@ class ThemeScriptsTest extends TestCase
         $themeScripts = $this->createThemeScripts(logger: $logger);
 
         static::assertSame($devMap, $themeScripts->getDevImportMap());
+    }
+
+    private function pushStorefrontRequest(bool $hotReloadMode): void
+    {
+        $request = new Request();
+        $request->attributes->set(SalesChannelRequest::ATTRIBUTE_THEME_ID, 'Storefront');
+
+        if ($hotReloadMode) {
+            $request->headers->set('hot-reload-mode', '1');
+        }
+
+        $this->requestStack->push($request);
+    }
+
+    private function createCombinedScriptsRuntimeConfig(): ThemeRuntimeConfig
+    {
+        return ThemeRuntimeConfig::fromArray([
+            'themeId' => 'Storefront',
+            'technicalName' => 'Storefront',
+            'resolvedConfig' => [],
+            'viewInheritance' => [],
+            'scriptFiles' => ['js/storefront/storefront.js', 'js/combined_scripts/scripts-1.js'],
+            'iconSets' => [],
+            'updatedAt' => new \DateTimeImmutable(),
+        ]);
     }
 
     private function createThemeScripts(

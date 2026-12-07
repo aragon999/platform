@@ -12,12 +12,14 @@ use Shopware\Core\Framework\Adapter\Cache\CacheInvalidator;
 use Shopware\Core\Framework\Adapter\Filesystem\Plugin\CopyBatch;
 use Shopware\Core\Framework\Adapter\Filesystem\Plugin\CopyBatchInput;
 use Shopware\Core\Framework\Adapter\Filesystem\Plugin\CopyBatchInputFactory;
+use Shopware\Core\Framework\App\AppException;
 use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\Feature;
 use Shopware\Core\Framework\Log\Package;
 use Shopware\Core\Framework\Uuid\Uuid;
 use Shopware\Storefront\Event\ThemeCompilerConcatenatedStylesEvent;
 use Shopware\Storefront\Theme\Event\ThemeCompilerEnrichScssVariablesEvent;
+use Shopware\Storefront\Theme\Exception\ThemeCompileException;
 use Shopware\Storefront\Theme\Exception\ThemeException;
 use Shopware\Storefront\Theme\StorefrontPluginConfiguration\File;
 use Shopware\Storefront\Theme\StorefrontPluginConfiguration\FileCollection;
@@ -28,6 +30,7 @@ use Symfony\Component\Asset\Package as AssetPackage;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Finder\Exception\DirectoryNotFoundException;
 use Symfony\Component\Finder\Finder;
+use Symfony\Component\Finder\SplFileInfo;
 
 #[Package('discovery')]
 class ThemeCompiler implements ThemeCompilerInterface
@@ -118,13 +121,16 @@ class ThemeCompiler implements ThemeCompilerInterface
             );
         }
 
-        $scriptFiles = $this->getScriptCopyFiles($configurationCollection, $themePrefix);
+        $scriptDistFiles = $this->getScriptDistFileMap($configurationCollection);
+        $scriptFiles = $this->getScriptCopyFiles($scriptDistFiles, $themePrefix);
+        $combinedScriptFiles = $this->getCombinedScriptCopyFiles($themeConfig, $configurationCollection, $scriptDistFiles, $themePrefix);
 
         CopyBatch::copy(
             $this->filesystem,
             ...$styleCopyFiles,
             ...$assetCopyFiles,
             ...$scriptFiles,
+            ...$combinedScriptFiles,
         );
 
         // Never delete keys that are being overwritten: storage may apply deletes after the upload.
@@ -223,6 +229,25 @@ class ThemeCompiler implements ThemeCompilerInterface
     }
 
     /**
+     * Returns the script files to load for the theme, with the extension scripts combined like in the compiled theme,
+     * or null if the script files can not be resolved.
+     *
+     * @internal
+     *
+     * @return list<string>|null
+     */
+    public function resolveCombinedScriptFiles(
+        StorefrontPluginConfiguration $themeConfig,
+        StorefrontPluginConfigurationCollection $configurationCollection
+    ): ?array {
+        return $this->combineScriptFiles(
+            $themeConfig,
+            $configurationCollection,
+            $this->getScriptDistFileMap($configurationCollection)
+        )['scriptFiles'] ?? null;
+    }
+
+    /**
      * @deprecated tag:v6.8.0 - Build-meta loading no longer fetches public URLs.
      * Keep as protected no-op for backwards compatibility.
      */
@@ -247,54 +272,6 @@ class ThemeCompiler implements ThemeCompilerInterface
         } catch (FilesystemException) {
             return null;
         }
-    }
-
-    /**
-     * @return list<CopyBatchInput>
-     */
-    private function copyScriptFilesToTheme(
-        StorefrontPluginConfigurationCollection $configurationCollection,
-        string $themePrefix
-    ): array {
-        // The "getScriptDistFolders" method can remove script files from the scriptFiles property in the configurationCollection.
-        // This can result in plugin script files being missing from later methods. Cloning the collection prevents this.
-        // As structs are overriding the object cloning with the "CloneTrait" and implement a deep copy mechanism,
-        // cloning the collection will prevent the mutation of the configurations and file collections inside as well.
-        $scriptsDist = $this->getScriptDistFolders(clone $configurationCollection);
-        $themePath = 'theme/' . $themePrefix;
-        $distRelativePath = 'Resources/app/storefront/dist/storefront';
-
-        $copyFiles = [];
-
-        foreach ($scriptsDist as $folderName => $pluginConfig) {
-            // For themes, we get basePath with Resources and for Plugins without, so we always remove and add it again
-            $pathToJsFiles = $distRelativePath;
-            if ($folderName !== 'storefront') {
-                $pathToJsFiles .= '/js/' . $folderName;
-            }
-
-            $fs = $this->themeFilesystemResolver->getFilesystemForStorefrontConfig($pluginConfig);
-
-            if ($fs->has($pathToJsFiles)) {
-                $pathToJsFiles = $fs->realpath($pathToJsFiles);
-            }
-
-            $files = $this->getScriptDistFiles($pathToJsFiles);
-
-            if ($files === null) {
-                continue;
-            }
-
-            $targetPath = $themePath . '/js/' . $folderName;
-            foreach ($files as $file) {
-                $filePath = $file->getRealPath();
-                if ($filePath) {
-                    $copyFiles[] = new CopyBatchInput($filePath, [$targetPath . '/' . $file->getFilename()], $this->visibility);
-                }
-            }
-        }
-
-        return $copyFiles;
     }
 
     /**
@@ -539,6 +516,47 @@ class ThemeCompiler implements ThemeCompilerInterface
         }
 
         return $scriptsDistFolders;
+    }
+
+    /**
+     * @return array<string, SplFileInfo> the built script files of all extensions, by their path in the theme
+     */
+    private function getScriptDistFileMap(StorefrontPluginConfigurationCollection $configurationCollection): array
+    {
+        // The "getScriptDistFolders" method can remove script files from the scriptFiles property in the configurationCollection.
+        // This can result in plugin script files being missing from later methods. Cloning the collection prevents this.
+        // As structs are overriding the object cloning with the "CloneTrait" and implement a deep copy mechanism,
+        // cloning the collection will prevent the mutation of the configurations and file collections inside as well.
+        $scriptsDist = $this->getScriptDistFolders(clone $configurationCollection);
+        $distRelativePath = 'Resources/app/storefront/dist/storefront';
+
+        $scriptDistFiles = [];
+
+        foreach ($scriptsDist as $folderName => $pluginConfig) {
+            // For themes, we get basePath with Resources and for Plugins without, so we always remove and add it again
+            $pathToJsFiles = $distRelativePath;
+            if ($folderName !== 'storefront') {
+                $pathToJsFiles .= '/js/' . $folderName;
+            }
+
+            $fs = $this->themeFilesystemResolver->getFilesystemForStorefrontConfig($pluginConfig);
+
+            if ($fs->has($pathToJsFiles)) {
+                $pathToJsFiles = $fs->realpath($pathToJsFiles);
+            }
+
+            $files = $this->getScriptDistFiles($pathToJsFiles);
+
+            if ($files === null) {
+                continue;
+            }
+
+            foreach ($files as $file) {
+                $scriptDistFiles['js/' . $folderName . '/' . $file->getFilename()] = $file;
+            }
+        }
+
+        return $scriptDistFiles;
     }
 
     private function getScriptDistFiles(string $path): ?Finder
@@ -905,12 +923,82 @@ PHP_EOL;
     }
 
     /**
+     * @param array<string, SplFileInfo> $scriptDistFiles
+     *
      * @return list<CopyBatchInput>
      */
-    private function getScriptCopyFiles(
+    private function getScriptCopyFiles(array $scriptDistFiles, string $themePrefix): array
+    {
+        $themePath = 'theme/' . $themePrefix;
+        $copyFiles = [];
+
+        foreach ($scriptDistFiles as $scriptFile => $file) {
+            $filePath = $file->getRealPath();
+            if ($filePath) {
+                $copyFiles[] = new CopyBatchInput($filePath, [$themePath . '/' . $scriptFile], $this->visibility);
+            }
+        }
+
+        return $copyFiles;
+    }
+
+    /**
+     * The separate script files are copied as well, so they can still be loaded if the theme scripts are resolved again without compiling the theme.
+     *
+     * @param array<string, SplFileInfo> $scriptDistFiles
+     *
+     * @return list<CopyBatchInput>
+     */
+    private function getCombinedScriptCopyFiles(
+        StorefrontPluginConfiguration $themeConfig,
         StorefrontPluginConfigurationCollection $configurationCollection,
+        array $scriptDistFiles,
         string $themePrefix
     ): array {
-        return $this->copyScriptFilesToTheme($configurationCollection, $themePrefix);
+        $combinedScripts = $this->combineScriptFiles($themeConfig, $configurationCollection, $scriptDistFiles)['combinedScripts'] ?? [];
+        $themePath = 'theme/' . $themePrefix;
+        $copyFiles = [];
+
+        foreach ($combinedScripts as $scriptFile => $combinedScript) {
+            $tempStream = fopen('php://temp', 'rwb');
+
+            \assert(\is_resource($tempStream));
+            fwrite($tempStream, $combinedScript);
+            rewind($tempStream);
+
+            $copyFiles[] = new CopyBatchInput($tempStream, [$themePath . '/' . $scriptFile], $this->visibility);
+        }
+
+        return $copyFiles;
+    }
+
+    /**
+     * @param array<string, SplFileInfo> $scriptDistFiles
+     *
+     * @return array{scriptFiles: list<string>, combinedScripts: array<string, string>}|null
+     */
+    private function combineScriptFiles(
+        StorefrontPluginConfiguration $themeConfig,
+        StorefrontPluginConfigurationCollection $configurationCollection,
+        array $scriptDistFiles
+    ): ?array {
+        try {
+            $scriptFiles = $this->themeFileResolver->resolveScriptFiles($themeConfig, $configurationCollection, false)->getPublicPaths('js');
+        } catch (ThemeCompileException|AppException) {
+            // the script files can not be resolved for themes, which were not built yet
+            return null;
+        }
+
+        return (new ThemeScriptCombiner())->combine(
+            $scriptFiles,
+            static function (string $scriptFile) use ($scriptDistFiles): ?string {
+                try {
+                    return isset($scriptDistFiles[$scriptFile]) ? $scriptDistFiles[$scriptFile]->getContents() : null;
+                } catch (\RuntimeException) {
+                    // unreadable scripts are not combined, but still loaded separately
+                    return null;
+                }
+            }
+        );
     }
 }

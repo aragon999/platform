@@ -21,6 +21,7 @@ use Shopware\Storefront\Theme\ConfigLoader\AbstractConfigLoader;
 use Shopware\Storefront\Theme\Event\ThemeAssignedEvent;
 use Shopware\Storefront\Theme\Message\CompileThemeHandler;
 use Shopware\Storefront\Theme\Message\CompileThemeMessage;
+use Shopware\Storefront\Theme\StorefrontPluginConfiguration\StorefrontPluginConfigurationCollection;
 use Shopware\Storefront\Theme\StorefrontPluginRegistry;
 use Shopware\Storefront\Theme\ThemeCompiler;
 use Shopware\Storefront\Theme\ThemeRuntimeConfigService;
@@ -69,6 +70,49 @@ class CompileThemeHandlerTest extends TestCase
         );
 
         $handler($message);
+    }
+
+    public function testHandleMessageRefreshesRuntimeConfigWithCombinedScriptFiles(): void
+    {
+        $themeId = Uuid::randomHex();
+        $context = Context::createDefaultContext();
+        $configurationCollection = new StorefrontPluginConfigurationCollection();
+        $scriptFiles = ['js/storefront/storefront.js', 'js/combined_scripts/scripts-1.js'];
+
+        $themeCompiler = $this->createMock(ThemeCompiler::class);
+        $themeCompiler->expects($this->once())->method('compileTheme');
+        $themeCompiler->expects($this->once())
+            ->method('resolveCombinedScriptFiles')
+            ->with(static::anything(), $configurationCollection)
+            ->willReturn($scriptFiles);
+
+        $extensionRegistry = static::createStub(StorefrontPluginRegistry::class);
+        $extensionRegistry->method('getConfigurations')->willReturn($configurationCollection);
+
+        $runtimeConfigService = $this->createMock(ThemeRuntimeConfigService::class);
+        $runtimeConfigService->expects($this->once())->method('refreshRuntimeConfig')->with(
+            $themeId,
+            static::anything(),
+            $context,
+            false,
+            $configurationCollection,
+            null,
+            $scriptFiles
+        );
+
+        $handler = new CompileThemeHandler(
+            $themeCompiler,
+            static::createStub(AbstractConfigLoader::class),
+            $extensionRegistry,
+            static::createStub(NotificationService::class),
+            StaticEntityRepository::of(SalesChannelCollection::class, []),
+            $runtimeConfigService,
+            static::createStub(EntityRepository::class),
+            static::createStub(EventDispatcherInterface::class),
+            static::createStub(SystemConfigService::class),
+        );
+
+        $handler(new CompileThemeMessage(TestDefaults::SALES_CHANNEL, $themeId, true, $context, notifyOnCompletion: false));
     }
 
     #[DataProvider('completionNotificationProvider')]

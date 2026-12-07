@@ -28,8 +28,10 @@ use Shopware\Core\Test\TestDefaults;
 use Shopware\Storefront\Event\ThemeCompilerConcatenatedStylesEvent;
 use Shopware\Storefront\Theme\Event\ThemeCompilerEnrichScssVariablesEvent;
 use Shopware\Storefront\Theme\Exception\ThemeCompileException;
+use Shopware\Storefront\Theme\Exception\ThemeException;
 use Shopware\Storefront\Theme\MD5ThemePathBuilder;
 use Shopware\Storefront\Theme\ScssPhpCompiler;
+use Shopware\Storefront\Theme\StorefrontPluginConfiguration\File;
 use Shopware\Storefront\Theme\StorefrontPluginConfiguration\FileCollection;
 use Shopware\Storefront\Theme\StorefrontPluginConfiguration\StorefrontPluginConfiguration;
 use Shopware\Storefront\Theme\StorefrontPluginConfiguration\StorefrontPluginConfigurationCollection;
@@ -845,6 +847,67 @@ PHP_EOL,
         static::assertTrue($this->filesystem->fileExists($asyncMainJsInTheme));
         static::assertTrue($this->filesystem->fileExists($asyncAnotherJsFileInTheme));
         static::assertTrue($this->filesystem->fileExists($themeMainJsInTheme));
+    }
+
+    public function testCompileThemeCombinesExtensionScripts(): void
+    {
+        $themeConfig = new StorefrontPluginConfiguration('TestTheme');
+        $configCollection = new StorefrontPluginConfigurationCollection();
+        $filesystems = [];
+        $scriptFiles = new FileCollection();
+
+        foreach (['FirstPlugin', 'SecondPlugin', 'GlobalPlugin'] as $technicalName) {
+            $config = new StorefrontPluginConfiguration($technicalName);
+            $assetName = $config->getAssetName();
+            $config->setScriptFiles(FileCollection::createFromArray([$assetName . '/' . $assetName . '.js']));
+            $configCollection->add($config);
+
+            $filesystems[$technicalName] = new ThemeFilesystem(__DIR__ . '/fixtures/CombinedScripts/' . $technicalName);
+            $scriptFiles->add(new File($assetName . '/' . $assetName . '.js', [], $assetName));
+        }
+
+        $this->themeFileResolver->method('resolveScriptFiles')->willReturn($scriptFiles);
+        $this->themeFilesystemResolver->method('getFilesystemForStorefrontConfig')
+            ->willReturnCallback(static fn (StorefrontPluginConfiguration $config) => $filesystems[$config->getTechnicalName()]);
+
+        $compiler = $this->getThemeCompiler();
+        $compiler->compileTheme(
+            TestDefaults::SALES_CHANNEL,
+            'TestTheme',
+            $themeConfig,
+            $configCollection,
+            false,
+            Context::createDefaultContext()
+        );
+
+        $themePath = 'theme/' . $this->pathBuilder->assemblePath(TestDefaults::SALES_CHANNEL, 'TestTheme');
+
+        static::assertSame(
+            ['js/combined_scripts/scripts-1.js', 'js/global-plugin/global-plugin.js'],
+            $compiler->resolveCombinedScriptFiles($themeConfig, $configCollection)
+        );
+
+        $combinedScript = $this->filesystem->read($themePath . '/js/combined_scripts/scripts-1.js');
+        static::assertStringContainsString('window.first=1', $combinedScript);
+        static::assertStringContainsString('window.second=2', $combinedScript);
+        static::assertStringNotContainsString('sourceMappingURL', $combinedScript);
+        static::assertStringNotContainsString('globalPlugin', $combinedScript);
+
+        // the separate scripts are still copied, to be loaded if the theme scripts are resolved without compiling the theme
+        static::assertTrue($this->filesystem->fileExists($themePath . '/js/first-plugin/first-plugin.js'));
+        static::assertTrue($this->filesystem->fileExists($themePath . '/js/second-plugin/second-plugin.js'));
+        static::assertTrue($this->filesystem->fileExists($themePath . '/js/global-plugin/global-plugin.js'));
+    }
+
+    public function testResolveCombinedScriptFilesReturnsNullForUnresolvableScripts(): void
+    {
+        $themeConfig = new StorefrontPluginConfiguration('TestTheme');
+        $this->themeFileResolver->method('resolveScriptFiles')
+            ->willThrowException(ThemeException::themeCompileException('TestTheme', 'Theme was not built yet'));
+
+        static::assertNull(
+            $this->getThemeCompiler()->resolveCombinedScriptFiles($themeConfig, new StorefrontPluginConfigurationCollection())
+        );
     }
 
     public function testKeepConfigurationCollectionWithGetScriptDistFolders(): void

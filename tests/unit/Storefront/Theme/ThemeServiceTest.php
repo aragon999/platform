@@ -383,6 +383,11 @@ class ThemeServiceTest extends TestCase
             ->method('buildComponentImportMap')
             ->with($configurationCollection)
             ->willReturn($importMap);
+        $scriptFiles = ['js/storefront/storefront.js', 'js/combined_scripts/scripts-1.js'];
+        $themeCompiler->expects($this->once())
+            ->method('resolveCombinedScriptFiles')
+            ->with(static::isInstanceOf(StorefrontPluginConfiguration::class), $configurationCollection)
+            ->willReturn($scriptFiles);
 
         $runtimeConfigService = $this->createMock(ThemeRuntimeConfigService::class);
         $runtimeConfigService->expects($this->once())->method('refreshRuntimeConfig')->with(
@@ -391,7 +396,8 @@ class ThemeServiceTest extends TestCase
             $this->context,
             true,
             $configurationCollection,
-            $importMap
+            $importMap,
+            $scriptFiles
         );
 
         $this->getThemeService(

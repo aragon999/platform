@@ -35,7 +35,7 @@ class FileCollection extends Collection
     }
 
     /**
-     * @return array<string>
+     * @return list<string>
      */
     public function getPublicPaths(string $prefix): array
     {

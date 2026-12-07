@@ -112,8 +112,10 @@ class ThemeService implements ResetInterface
         $configurationCollection ??= $this->extensionRegistry->getConfigurations();
 
         $importMap = null;
+        $scriptFiles = null;
         if ($this->themeCompiler instanceof ThemeCompiler) {
             $importMap = $this->themeCompiler->buildComponentImportMap($configurationCollection) ?? ['imports' => []];
+            $scriptFiles = $this->themeCompiler->resolveCombinedScriptFiles($themeConfig, $configurationCollection);
         }
 
         try {
@@ -124,6 +126,7 @@ class ThemeService implements ResetInterface
                 true,
                 $configurationCollection,
                 $importMap,
+                $scriptFiles,
             );
         } catch (ConnectionException $e) {
             // Static file compilation is also used in database-less build environments; the theme can be compiled,

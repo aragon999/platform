@@ -4,6 +4,7 @@ namespace Shopware\Storefront\Theme;
 
 use League\Flysystem\FilesystemOperator;
 use Psr\Log\LoggerInterface;
+use Shopware\Core\Framework\Feature;
 use Shopware\Core\Framework\Log\Package;
 use Shopware\Core\SalesChannelRequest;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -34,6 +35,12 @@ readonly class ThemeScripts
 
         if ($runtimeConfig?->scriptFiles === null) {
             return [];
+        }
+
+        // @deprecated tag:v6.8.0 - Remove this branch together with the Webpack hot proxy
+        if (!Feature::isActive('v6.8.0.0') && $this->isCombinedForWebpackHotProxy($runtimeConfig->scriptFiles)) {
+            // The Webpack hot proxy serves every extension script separately and does not know the combined script files
+            return $this->themeRuntimeConfigService->getSeparateScriptFiles($runtimeConfig->themeId) ?? $runtimeConfig->scriptFiles;
         }
 
         return $runtimeConfig->scriptFiles;
@@ -122,6 +129,24 @@ readonly class ThemeScripts
         }
 
         return $this->themeRuntimeConfigService->getResolvedRuntimeConfig($themeId);
+    }
+
+    /**
+     * @param array<string> $scriptFiles
+     */
+    private function isCombinedForWebpackHotProxy(array $scriptFiles): bool
+    {
+        if (!$this->requestStack->getMainRequest()?->headers->has('hot-reload-mode')) {
+            return false;
+        }
+
+        foreach ($scriptFiles as $scriptFile) {
+            if (ThemeScriptCombiner::isCombinedScriptFile($scriptFile)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function getCurrentRequestThemeId(): ?string
